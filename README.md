@@ -9,9 +9,6 @@ A local-first, open-source Claude Code skill and hook that records per-session u
 
 It helps you understand model, token, cache, cost, project, branch, subagent, and skill-invocation usage without uploading your prompts, transcripts, or source code.
 
-> [!NOTE]
-> This is an independent community project and is not affiliated with or endorsed by Anthropic.
-
 ## Features
 
 - Automatic capture when a Claude Code session ends
