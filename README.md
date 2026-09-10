@@ -9,6 +9,9 @@ A local-first, open-source Claude Code skill and hook that records per-session u
 
 It helps you understand model, token, cache, cost, project, branch, subagent, and skill-invocation usage without uploading your prompts, transcripts, or source code.
 
+> [!NOTE]
+> This is an independent community project and is not affiliated with or endorsed by Anthropic.
+
 ## Features
 
 - Automatic capture when a Claude Code session ends
@@ -111,7 +114,7 @@ flowchart TD
     C --> D[usage.jsonl]
     C --> E[Session Markdown]
     D --> F[USAGE.md dashboard]
-    D --> G[/usage-stats skill]
+    D --> G["/usage-stats skill"]
 ```
 
 The installer copies the tracker and skill into your local Claude Code configuration and registers a `SessionEnd` hook. When a session ends, the tracker reads usage metadata from that session's local transcript, deduplicates repeated records, and updates the JSONL and Markdown reports.
