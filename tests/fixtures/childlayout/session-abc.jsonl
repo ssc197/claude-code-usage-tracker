@@ -1,0 +1,2 @@
+{"type": "user", "isSidechain": false, "timestamp": "2026-09-10T10:00:00Z", "cwd": "/home/dev/app", "version": "2.1.267", "gitBranch": "main", "message": {"role": "user", "content": "review this"}}
+{"type": "assistant", "isSidechain": false, "apiBlockIndex": 0, "requestId": "req-main", "timestamp": "2026-09-10T10:00:05Z", "cwd": "/home/dev/app", "version": "2.1.267", "gitBranch": "main", "message": {"id": "msg-main", "model": "claude-opus-example", "usage": {"input_tokens": 10, "output_tokens": 20, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000}}}

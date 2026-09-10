@@ -1,0 +1,2 @@
+{"type": "user", "isSidechain": false, "timestamp": "2026-09-10T08:00:00Z", "cwd": "/home/dev/scratch", "version": "2.1.267", "message": {"role": "user", "content": "hi"}}
+{"type": "assistant", "isSidechain": false, "timestamp": "2026-09-10T08:00:01Z", "cwd": "/home/dev/scratch", "version": "2.1.267", "message": {"id": "msg-nousage", "model": "claude-opus-example"}}
