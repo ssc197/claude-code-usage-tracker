@@ -20,6 +20,7 @@ It helps you understand model, token, cache, cost, project, branch, subagent, an
 - Per-model, project, branch, and time-period summaries
 - Best-effort subagent usage and subagent-type attribution
 - Skill invocation counts without misleading per-skill cost attribution
+- Compatible with Superpowers and other Claude Code skills and plugins
 - Optional capture of Claude Code's client-side estimated session cost
 - Defensive transcript parsing, deduplication, locking, and idempotent writes
 - Cross-platform installer for macOS, Linux, and Windows
@@ -33,6 +34,7 @@ It helps you understand model, token, cache, cost, project, branch, subagent, an
 - [Data captured](#data-captured)
 - [How it works](#how-it-works)
 - [Usage](#usage)
+- [Superpowers compatibility](#superpowers-compatibility)
 - [Optional cost capture](#optional-cost-capture)
 - [Accuracy and limitations](#accuracy-and-limitations)
 - [Privacy](#privacy)
@@ -215,6 +217,18 @@ You can also rebuild the aggregate report manually:
 ```bash
 python ~/.claude/usage-tracker/bin/report.py
 ```
+
+## Superpowers compatibility
+
+Claude Code Usage Tracker is compatible with Superpowers and other Claude Code skills and plugins. It runs as a `SessionEnd` hook, so it does not replace or interfere with their commands, hooks, agents, or workflows.
+
+When the transcript provides the relevant metadata, the tracker records:
+
+- Skill invocation names and counts, including Superpowers skills
+- Subagent usage totals
+- Token breakdowns by subagent type, including custom plugin agents
+
+Skill invocation counts are reported separately from cost. A skill call shows when its instructions entered the conversation, but it does not provide a reliable boundary for assigning later tokens or cost to that individual skill.
 
 ## Optional cost capture
 
