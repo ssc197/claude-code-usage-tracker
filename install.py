@@ -8,7 +8,7 @@ import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 ROOT = Path(__file__).resolve().parent
@@ -70,10 +70,22 @@ def validate_settings(settings: Dict[str, Any]) -> None:
             )
 
 
-def backup_settings() -> None:
-    if SETTINGS.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        shutil.copy2(SETTINGS, SETTINGS.with_name(f"settings.json.backup-{stamp}"))
+def backup_settings() -> Optional[Path]:
+    """Copy settings.json aside, never overwriting an earlier backup."""
+    if not SETTINGS.exists():
+        return None
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    for attempt in range(1000):
+        suffix = f"-{attempt}" if attempt else ""
+        target = SETTINGS.with_name(f"settings.json.backup-{stamp}{suffix}")
+        try:
+            with SETTINGS.open("rb") as src, target.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+        except FileExistsError:
+            continue
+        shutil.copystat(SETTINGS, target)
+        return target
+    raise SystemExit(f"Could not create a unique backup of {SETTINGS}; refusing to modify it.")
 
 
 def write_settings(settings: Dict[str, Any]) -> None:
