@@ -5,6 +5,7 @@ import math
 import os
 import random
 import re
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -39,6 +40,24 @@ def loads_strict(text: str) -> Any:
     every later write, so such input is rejected at the boundary instead.
     """
     return json.loads(text, parse_constant=_reject_constant)
+
+
+def read_stdin_json() -> Any:
+    """Parse the JSON event Claude Code writes to a hook's stdin.
+
+    Claude Code sends UTF-8, but text-mode stdin decodes with the locale's code
+    page on Windows, which garbles non-ASCII paths. The raw bytes are decoded
+    as UTF-8 instead (a leading byte order mark is ignored). A stream without
+    a byte buffer, such as a replaced test stream, is read as text.
+    """
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        text = buffer.read().decode("utf-8-sig")
+    else:
+        text = sys.stdin.read()
+        if text.startswith("\ufeff"):
+            text = text[1:]
+    return json.loads(text)
 
 
 def read_json(path: Path, default: Any = None) -> Any:

@@ -632,5 +632,51 @@ class RewriteFailureTests(TrackerHomeCase):
         self.assertEqual(self.rows(), [{"session_id": "Y", "n": 2}])
 
 
+class StdinEncodingTests(TrackerHomeCase):
+    """Claude Code sends UTF-8; Windows decodes text stdin with the code page."""
+
+    EVENT = {"session_id": "enc-1", "cwd": "/home/dev/José/my-app", "reason": "exit",
+             "transcript_path": "/home/dev/José/my-app/missing.jsonl"}
+
+    def cp1252_stdin(self, payload, bom=False):
+        import io
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if bom:
+            raw = b"\xef\xbb\xbf" + raw
+        return io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252")
+
+    def run_main(self, module, stdin):
+        import io
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", out), \
+                mock.patch.object(sys, "stderr", io.StringIO()):
+            self.assertEqual(module.main(), 0)
+        return out.getvalue()
+
+    def recorded_cwd(self):
+        lines = (self.home / "usage.jsonl").read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[0])["cwd"]
+
+    def test_session_end_reads_utf8_whatever_the_text_encoding(self):
+        self.run_main(self.session_end, self.cp1252_stdin(self.EVENT))
+        self.assertEqual(self.recorded_cwd(), "/home/dev/José/my-app")
+
+    def test_session_end_tolerates_a_byte_order_mark(self):
+        self.run_main(self.session_end, self.cp1252_stdin(self.EVENT, bom=True))
+        self.assertEqual(self.recorded_cwd(), "/home/dev/José/my-app")
+
+    def test_session_end_falls_back_to_text_stdin_without_a_buffer(self):
+        import io
+        self.run_main(self.session_end, io.StringIO(json.dumps(self.EVENT)))
+        self.assertEqual(self.recorded_cwd(), "/home/dev/José/my-app")
+
+    def test_statusline_reads_utf8_whatever_the_text_encoding(self):
+        data = {"session_id": "enc-2", "model": {"display_name": "Modèle"},
+                "cost": {"total_cost_usd": 0.5}}
+        output = self.run_main(self.statusline, self.cp1252_stdin(data, bom=True))
+        self.assertIn("[Modèle]", output)
+
+
 if __name__ == "__main__":
     unittest.main()

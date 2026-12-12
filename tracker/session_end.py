@@ -27,6 +27,7 @@ from common import (
     project_name,
     read_git_branch,
     read_json,
+    read_stdin_json,
     safe_float,
     safe_int,
 )
@@ -760,7 +761,7 @@ def build_record(event: Dict[str, Any]) -> Dict[str, Any]:
 
 def main() -> int:
     try:
-        event = json.load(sys.stdin)
+        event = read_stdin_json()
     except Exception:
         return 0
     if not isinstance(event, dict):

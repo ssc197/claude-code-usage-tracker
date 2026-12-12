@@ -7,14 +7,21 @@ changed, and it never lets a snapshot failure stop the status line printing.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import sys
 import time
 from typing import Any, Dict, Optional
 
-from common import ensure_dirs, read_json, safe_filename, safe_float, safe_int, write_json_atomic
+from common import (
+    ensure_dirs,
+    read_json,
+    read_stdin_json,
+    safe_filename,
+    safe_float,
+    safe_int,
+    write_json_atomic,
+)
 
 # Cumulative counters: a later render must never lower them (a resumed or
 # freshly attached session can report a smaller value for a moment).
@@ -165,7 +172,7 @@ def render(data: Dict[str, Any]) -> str:
 
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        data = read_stdin_json()
     except Exception:
         return 0
     if not isinstance(data, dict):
