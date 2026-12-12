@@ -526,5 +526,52 @@ class TimestampCompatTests(unittest.TestCase):
         )
 
 
+class SplitContentBlockTests(TrackerHomeCase):
+    """Claude Code writes one record per content block of one API response."""
+
+    def usage(self):
+        path = FIXTURES / "split_blocks.jsonl"
+        return self.session_end.extract_usage(self.session_end.transcript_files(path))
+
+    def test_skill_call_in_a_later_block_record_is_counted(self):
+        usage = self.usage()
+        self.assertEqual([name for name, _ in usage["skill_events"]], ["brainstorming"])
+        self.assertEqual(usage["api_events"], 1)
+
+    def test_repeated_tool_use_id_is_counted_once(self):
+        block = {"type": "tool_use", "id": "toolu_same", "name": "Skill",
+                 "input": {"skill": "writing-plans"}}
+        records = [
+            {"type": "assistant", "requestId": "r1", "apiBlockIndex": i,
+             "message": {"id": "m-same", "model": "claude-opus-example",
+                         "content": [block], "usage": {"input_tokens": 1}}}
+            for i in range(2)
+        ]
+        path = self.home / "repeat.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        usage = self.session_end.extract_usage([(path, "main")])
+        self.assertEqual([name for name, _ in usage["skill_events"]], ["writing-plans"])
+
+    def test_usage_is_the_per_field_maximum_not_the_first_or_a_sum(self):
+        usage = self.usage()
+        self.assertEqual(usage["totals"]["output_tokens"], 500)
+        self.assertEqual(usage["totals"]["input_tokens"], 10)
+        self.assertEqual(usage["totals"]["cache_read_input_tokens"], 100)
+
+    def test_per_field_maximum_takes_each_field_from_any_record(self):
+        records = [
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-opus-example",
+                                              "usage": {"input_tokens": 7, "output_tokens": 1}}},
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-opus-example",
+                                              "usage": {"input_tokens": 3, "output_tokens": 40}}},
+        ]
+        path = self.home / "mixed.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+        usage = self.session_end.extract_usage([(path, "main")])
+        self.assertEqual(usage["totals"]["input_tokens"], 7)
+        self.assertEqual(usage["totals"]["output_tokens"], 40)
+        self.assertEqual(usage["api_events"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

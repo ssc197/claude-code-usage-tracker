@@ -162,11 +162,17 @@ def extract_usage(files: List[Tuple[Path, str]]) -> Dict[str, Any]:
 
     # Deduplication spans every file: Claude Code writes one assistant record
     # per content block of the same API response (same `message.id`, different
-    # `apiBlockIndex`) with the full usage payload repeated on each, and a
-    # sidechain turn can also appear in both the main transcript and a separate
-    # child transcript. Either way it is one API response and must be counted
-    # once.
+    # `apiBlockIndex`) with the usage payload repeated on each, and a sidechain
+    # turn can also appear in both the main transcript and a separate child
+    # transcript. Either way it is one API response and must be counted once.
+    # The usage on those records can differ while a response streams, so each
+    # field keeps its largest value across the records (never a sum).
     dedup: Dict[str, Dict[str, Any]] = {}
+
+    # Tool calls are read from every record, not only the one kept for usage:
+    # each record carries its own content block, so a `Skill` call is often in
+    # a later record than the first. A repeated tool_use id is one call.
+    seen_tool_uses = set()
 
     for index, (path, source) in enumerate(files):
         if source == "subagent":
@@ -190,11 +196,14 @@ def extract_usage(files: List[Tuple[Path, str]]) -> Dict[str, Any]:
             message = obj.get("message")
             if not isinstance(message, dict):
                 continue
+
+            message_id = message.get("id")
+            _collect_skill_calls(obj, message, index, seen_tool_uses, skill_events)
+
             usage = message.get("usage")
             if not isinstance(usage, dict):
                 continue
 
-            message_id = message.get("id")
             request_id = obj.get("requestId") or obj.get("request_id")
             if message_id:
                 # Message ids are globally unique, so this also collapses a
@@ -221,29 +230,19 @@ def extract_usage(files: List[Tuple[Path, str]]) -> Dict[str, Any]:
                 dedup[key] = {
                     "obj": obj,
                     "subagent": bool(obj.get("isSidechain")) or source == "subagent",
+                    "usage": {field: safe_int(usage.get(field)) for field in TOKEN_FIELDS},
                 }
+            else:
+                kept = dedup[key]["usage"]
+                for field in TOKEN_FIELDS:
+                    kept[field] = max(kept[field], safe_int(usage.get(field)))
 
     total_events = 0
     subagent_events = 0
     for entry in dedup.values():
         obj = entry["obj"]
         message = obj.get("message") or {}
-        usage = message.get("usage") or {}
-
-        # Skill invocations are logged (name + when), never costed: a `Skill`
-        # tool_use block marks where a skill's instructions were loaded, not
-        # where its "work" ends and ordinary conversation resumes, so there is
-        # no honest boundary to attribute tokens against. See CONTRIBUTING.md.
-        content = message.get("content")
-        if isinstance(content, list):
-            for block in content:
-                if not isinstance(block, dict) or block.get("type") != "tool_use":
-                    continue
-                if str(block.get("name") or "") != "Skill":
-                    continue
-                skill_input = block.get("input")
-                skill_name = skill_input.get("skill") if isinstance(skill_input, dict) else None
-                skill_events.append((clean_label(skill_name), obj.get("timestamp")))
+        usage = entry["usage"]
 
         model = str(message.get("model") or obj.get("model") or "unknown")
         if model in SYNTHETIC_MODELS:
@@ -296,6 +295,51 @@ def extract_usage(files: List[Tuple[Path, str]]) -> Dict[str, Any]:
         "cwds": cwds,
         "versions": versions,
     }
+
+
+def _collect_skill_calls(
+    obj: Dict[str, Any],
+    message: Dict[str, Any],
+    file_index: int,
+    seen: set,
+    events: List[Tuple[str, Optional[str]]],
+) -> None:
+    """Log `Skill` tool calls found in one assistant record.
+
+    Skill invocations are logged (name + when), never costed: a `Skill`
+    tool_use block marks where a skill's instructions were loaded, not where
+    its "work" ends and ordinary conversation resumes, so there is no honest
+    boundary to attribute tokens against. See CONTRIBUTING.md.
+    """
+    content = message.get("content")
+    if not isinstance(content, list):
+        return
+    message_id = message.get("id")
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            continue
+        if str(block.get("name") or "") != "Skill":
+            continue
+        skill_input = block.get("input")
+        skill_name = skill_input.get("skill") if isinstance(skill_input, dict) else None
+
+        tool_id = block.get("id")
+        if isinstance(tool_id, str) and tool_id:
+            key: Any = ("tool", tool_id)
+        elif message_id:
+            # No tool_use id: the same call repeated on another block record of
+            # the same message looks identical, so compare its content.
+            try:
+                key = ("message", str(message_id), json.dumps(skill_input, sort_keys=True))
+            except (TypeError, ValueError):
+                key = ("message", str(message_id), repr(skill_input))
+        else:
+            key = None  # nothing to match on; count every occurrence
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        events.append((clean_label(skill_name), obj.get("timestamp")))
 
 
 def summarise_skill_events(events: List[Tuple[str, Optional[str]]]) -> Dict[str, Dict[str, Any]]:
