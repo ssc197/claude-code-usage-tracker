@@ -573,5 +573,64 @@ class SplitContentBlockTests(TrackerHomeCase):
         self.assertEqual(usage["api_events"], 1)
 
 
+class DuplicateRowFoldTests(TrackerHomeCase):
+    def row(self, events, cost=None):
+        return {"session_id": "X", "api_events": events, "transcript_available": True,
+                "tokens": {"input_tokens": events}, "estimated_cost_usd": cost,
+                "ended_at": "2026-09-10T00:00:00+00:00"}
+
+    def test_every_duplicate_row_is_merged_not_only_the_first(self):
+        """A lock-less append can leave a second, fuller row with the cost."""
+        path = self.home / "usage.jsonl"
+        path.write_text(
+            json.dumps(self.row(1)) + "\n" + json.dumps(self.row(5, cost=2.0)) + "\n",
+            encoding="utf-8",
+        )
+        self.session_end.upsert_jsonl(path, self.row(3))
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["api_events"], 5)
+        self.assertEqual(rows[0]["estimated_cost_usd"], 2.0)
+
+
+class RewriteFailureTests(TrackerHomeCase):
+    """On Windows the rename fails while another process has the file open."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.home / "usage.jsonl"
+        self.path.write_text(json.dumps({"session_id": "Y", "n": 1}) + "\n", encoding="utf-8")
+
+    def rows(self):
+        return [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()]
+
+    def test_record_is_appended_when_the_rename_keeps_failing(self):
+        from unittest import mock
+        with mock.patch.object(self.session_end.os, "replace",
+                               side_effect=PermissionError("in use")), \
+                mock.patch.object(self.session_end.time, "sleep") as sleep:
+            self.session_end.upsert_jsonl(self.path, {"session_id": "X", "n": 2})
+        self.assertGreaterEqual(sleep.call_count, 1)
+        self.assertEqual([r["session_id"] for r in self.rows()], ["Y", "X"])
+        leftovers = [p.name for p in self.home.iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
+    def test_a_brief_failure_is_retried_and_rewrites_in_place(self):
+        from unittest import mock
+        real_replace = os.replace
+        calls = []
+
+        def flaky(src, dst):
+            calls.append(src)
+            if len(calls) == 1:
+                raise PermissionError("in use")
+            return real_replace(src, dst)
+
+        with mock.patch.object(self.session_end.os, "replace", side_effect=flaky), \
+                mock.patch.object(self.session_end.time, "sleep"):
+            self.session_end.upsert_jsonl(self.path, {"session_id": "Y", "n": 2})
+        self.assertEqual(self.rows(), [{"session_id": "Y", "n": 2}])
+
+
 if __name__ == "__main__":
     unittest.main()

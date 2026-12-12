@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -404,14 +405,34 @@ def merge_records(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     return merged
 
 
+# On Windows the rename fails while another process (an editor, a sync
+# client, a virus scanner) has the file open. Such holds are usually brief.
+REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4)
+
+
 def _write_lines(path: Path, lines: List[str]) -> None:
+    """Rewrite `path` atomically; raise OSError if it cannot be replaced."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    with tmp.open("w", encoding="utf-8") as handle:
-        for line in lines:
-            handle.write(line + "\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    tmp.replace(path)
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            for line in lines:
+                handle.write(line + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        for delay in REPLACE_RETRY_DELAYS + (None,):
+            try:
+                os.replace(str(tmp), str(path))
+                break
+            except OSError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     _fsync_dir(path.parent)
 
 
@@ -453,9 +474,10 @@ def upsert_jsonl(path: Path, record: Dict[str, Any]) -> None:
 
     The rewrite is serialised with a lock file, because several sessions can
     end at the same moment and an unsynchronised read-modify-write drops
-    records. If the lock cannot be taken, the record is appended instead —
-    a duplicate is collapsed on the next write, whereas a lost record is
-    gone for good. Lines that this tracker cannot parse are preserved
+    records. If the lock cannot be taken, or the file cannot be replaced
+    (on Windows while another process has it open), the record is appended
+    instead — a duplicate is collapsed on the next write, whereas a lost
+    record is gone for good. Lines that this tracker cannot parse are preserved
     verbatim rather than silently dropped by the rewrite.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -474,8 +496,13 @@ def upsert_jsonl(path: Path, record: Dict[str, Any]) -> None:
             except OSError:
                 break
 
+            # Every earlier row for this session (a lock-less append can leave
+            # more than one) is folded through merge_records in file order, then
+            # the new record, and the result takes the first row's place. A
+            # later row may be the fuller one or the one holding a captured cost.
             output: List[str] = []
-            replaced = False
+            previous: List[Dict[str, Any]] = []
+            slot: Optional[int] = None
             for raw in raw_lines:
                 if not raw.strip():
                     continue
@@ -488,25 +515,33 @@ def upsert_jsonl(path: Path, record: Dict[str, Any]) -> None:
                     output.append(raw)
                     continue
                 if session_id is not None and obj.get("session_id") == session_id:
-                    if replaced:
-                        continue  # collapse pre-existing duplicates
-                    try:
-                        output.append(dump_json(merge_records(obj, record)))
-                    except ValueError:
-                        output.append(line)  # merge produced unwritable values
-                    replaced = True
+                    if slot is None:
+                        slot = len(output)
+                        output.append(line)
+                    previous.append(obj)
                 else:
                     output.append(raw)
 
-            if not replaced:
+            if slot is None:
                 output.append(line)
+            else:
+                merged = previous[0]
+                for later in previous[1:] + [record]:
+                    merged = merge_records(merged, later)
+                try:
+                    output[slot] = dump_json(merged)
+                except ValueError:
+                    pass  # merge produced unwritable values; keep the new record
 
             # Someone without the lock may have appended between the read and
             # here (the append fallback). Retry rather than dropping their line.
             if _fingerprint(path) != before:
                 continue
 
-            _write_lines(path, output)
+            try:
+                _write_lines(path, output)
+            except OSError:
+                break  # append below, so the record is never lost
             return
 
         _append_line(path, line)
