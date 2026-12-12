@@ -27,6 +27,10 @@ python "$HOME/.claude/usage-tracker/bin/report.py"
 
 ## Arguments
 
+`ended_at` in `usage.jsonl` is a UTC timestamp. For `today`, `week`, and `month`, convert
+`ended_at` to the user's local time zone before comparing it with local dates, so sessions
+near midnight land on the right day.
+
 Interpret `$ARGUMENTS` as follows:
 
 - `today`: usage for the current local date

@@ -5,7 +5,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-skill_%2B_hook-6B4FBB.svg)](https://docs.anthropic.com/en/docs/claude-code)
 
-A local-first, open-source Claude Code skill and hook that records per-session usage in human-readable Markdown and machine-readable JSONL.
+Track Claude Code token usage and cost per session: models, input/output and cache tokens, subagents, and skill invocations. It is local-first and has no dependencies beyond the Python standard library.
+
+A `SessionEnd` hook reads each session's local transcript and records the session in machine-readable JSONL and human-readable Markdown, and a `/usage-stats` skill answers questions from that data. Cost is Claude Code's own client-side estimate, captured only when you enable it.
 
 It helps you understand model, token, cache, cost, project, branch, subagent, and skill-invocation usage without uploading your prompts, transcripts, or source code.
 
@@ -17,7 +19,8 @@ It helps you understand model, token, cache, cost, project, branch, subagent, an
 - Automatic capture when a Claude Code session ends
 - One Markdown report per session plus an aggregate dashboard
 - Input, output, cache-write, and cache-read token breakdowns
-- Per-model, project, branch, and time-period summaries
+- An aggregate `USAGE.md` with overall totals and per-model, subagent, skill, and recent-session tables
+- Daily, weekly, monthly, per-project, and per-branch answers from `/usage-stats`, which reads `usage.jsonl`
 - Best-effort subagent usage and subagent-type attribution
 - Skill invocation counts without misleading per-skill cost attribution
 - Compatible with Superpowers and other Claude Code skills and plugins
@@ -103,7 +106,7 @@ The tracker can capture:
 - Cache creation tokens
 - Cache read tokens
 - Subagent usage (best effort, identified by the transcript's `isSidechain` flag)
-- Files changed / lines changed when available
+- Lines added / removed, from Claude Code's status-line data, **when optional status-line capture is enabled**
 - Session end reason
 - Claude Code client-side estimated cost, **when optional status-line capture is enabled**
 
@@ -127,7 +130,7 @@ Claude Code's `SessionEnd` hook does not contain token or cost totals. The track
 
 Claude Code transcripts are an implementation detail and their schema can evolve. This tracker deliberately uses defensive parsing and stores the tracker version with each record.
 
-Transcript assistant records may be repeated for a single API response — Claude Code writes one record per content block, each carrying the full usage payload. The tracker deduplicates by message ID (falling back to request ID).
+Transcript assistant records may be repeated for a single API response — Claude Code writes one record per content block, each carrying a usage payload. The tracker counts each response once by message ID (falling back to request ID), keeping the largest value of each token field across its records rather than summing them. `Skill` calls are read from every record, since each record holds a different content block, and a repeated tool-call ID is counted once.
 
 Subagent (Task) usage is recorded in two possible places, and the tracker handles both:
 
@@ -142,7 +145,7 @@ Assistant records whose model is `<synthetic>` (locally generated errors and int
 
 `SessionEnd` can fire more than once for the same session, for example on `/clear` and again on exit. The tracker keeps one record per session ID. The later record normally wins, but a transcript only grows within a session, so a later run that measures *less* (the transcript was rotated, cleared or is unreadable) does not overwrite the fuller measurement, and a cost captured earlier is preserved either way.
 
-Writes to `usage.jsonl` are serialised with a lock file, because several sessions can end at the same moment and the file is rewritten in place. If the lock cannot be taken, the record is appended instead — a duplicate row is collapsed on the next write and by the report, whereas a lost record would be gone for good. Lines the tracker cannot parse are preserved rather than dropped by the rewrite.
+Writes to `usage.jsonl` are serialised with a lock file, because several sessions can end at the same moment and the file is rewritten in place. If the lock cannot be taken, or the file cannot be replaced (on Windows, while another process has it open, after a few short retries), the record is appended instead, because a lost record would be gone for good. The next write for that session merges all of its rows, in file order, with the new record into one row. Until then the report counts each session once, using its last row. Lines the tracker cannot parse are preserved rather than dropped by the rewrite.
 
 If no readable transcript is found, usage is recorded as **unavailable** rather than as zero.
 
